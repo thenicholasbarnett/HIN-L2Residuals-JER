@@ -56,11 +56,21 @@ public:
   // any jet with pT > 15, tight ID, EMF < 0.9 inside the veto map
   bool EventVetoed(size_t c) const;
 
+  // Type-1 MET rebuilt with this framework's JEC (config [met]): raw forest
+  // MET minus, for every met.cone jet with corrected muon-subtracted
+  // pT > type1_pt_min and CEF + NEF <= type1_emf_max, (corrected - L1) of
+  // that jet; corrected includes L2Residual (data) and JER smearing (MC
+  // closure), like CorrPt. HasMET() false = no [met] section, Met*() are 0.
+  bool HasMET() const { return metCone_ >= 0; }
+  double MetX() const { return metX_; }
+  double MetY() const { return metY_; }
+
   // vz, filter, trigger QA hists, at the top of the output file
   void WriteEventHists(TDirectory *dir) const;
 
 private:
   bool SelectEntry(Long64_t i);
+  void ComputeType1MET();
 
   struct Impl;
   std::unique_ptr<Impl> impl_;
@@ -77,6 +87,10 @@ private:
   Int_t hltJ80_ = 0;
   std::vector<std::vector<float>> corrPt_;
   std::vector<SortedJets> sorted_;
+  // JER smear factor per jet of the MET cone (1 without smearing)
+  std::vector<float> metSmear_;
+  int metCone_ = -1;
+  double metX_ = 0.0, metY_ = 0.0;
 };
 
 // output ROOT file, parent directory created as needed

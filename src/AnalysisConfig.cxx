@@ -108,6 +108,13 @@ AnalysisConfig LoadAnalysisConfig(const std::string &path) {
   for (const auto &v : *doc["trees"]["jets"].as_array())
     cfg.jetTreePaths.push_back(TString(v.value_or(std::string{}).c_str()));
 
+  // Optional: absent section = no MET read, MPF objects stay empty
+  cfg.metCone = doc["met"]["cone"].value_or(std::string{});
+  cfg.metRawBranch =
+      doc["met"]["raw_branch"].value_or(std::string("metUncor"));
+  cfg.metType1PtMin = doc["met"]["type1_pt_min"].value_or(15.0f);
+  cfg.metType1EmfMax = doc["met"]["type1_emf_max"].value_or(0.9f);
+
   cfg.hltJ80Branch =
       TString(doc["trigger"]["branch"].value_or(std::string{}).c_str());
   cfg.hltJ80Thresh = doc["trigger"]["threshold"].value_or(0.0f);
@@ -219,6 +226,14 @@ AnalysisConfig LoadAnalysisConfig(const std::string &path) {
                 TString(cfg.jetEventVetoCone.c_str())) == cfg.coneLabels.end())
     throw std::runtime_error("jet_id.event_veto_cone '" + cfg.jetEventVetoCone +
                              "' is not one of cones.labels");
+  if (!cfg.metCone.empty() &&
+      std::find(cfg.coneLabels.begin(), cfg.coneLabels.end(),
+                TString(cfg.metCone.c_str())) == cfg.coneLabels.end())
+    throw std::runtime_error("met.cone '" + cfg.metCone +
+                             "' is not one of cones.labels");
+  if (cfg.metRawBranch != "metUncor" && cfg.metRawBranch != "metRawCHS")
+    throw std::runtime_error(
+        "met.raw_branch must be \"metUncor\" or \"metRawCHS\"");
   if (cfg.jetSystem != "pp" && cfg.jetSystem != "ion")
     throw std::runtime_error("jet_id.system must be \"pp\" or \"ion\"");
   if (cfg.jetPurpose != "analysis" && cfg.jetPurpose != "calibration")

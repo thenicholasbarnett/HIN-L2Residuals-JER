@@ -36,6 +36,14 @@ struct AnalysisConfig {
   std::vector<TString> jetTreePaths;
   TString filterBranch;
 
+  // Type-1 MET for the MPF objects (runDijetProfiles), recomputed from a raw
+  // forest MET with this framework's JEC. metCone empty = MET off (forests
+  // before the 2026 reforest have no MET branches).
+  std::string metCone;
+  std::string metRawBranch = "metUncor"; // "metUncor" (PF) | "metRawCHS"
+  float metType1PtMin = 15.0f;   // corrected (muon-subtracted) jet pT
+  float metType1EmfMax = 0.9f;   // jets with CEF + NEF above are skipped
+
   TString hltJ80Branch;
   float hltJ80Thresh = 0.0f;
 

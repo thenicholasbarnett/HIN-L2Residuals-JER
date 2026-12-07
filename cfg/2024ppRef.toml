@@ -14,6 +14,10 @@ golden_json = "data/json/Cert_Collisions2024_ppref_387474_387721_golden.json"
 "filelist_HiForest_2024ppref_DATA_HP*" = "triggered"
 "filelist_HiForest_2024ppref_DATA_ZB*" = "non-triggered"
 filelist_HiForest_2024ppref_MC = "mc"
+# 2026 reforest (raw pT > 5 GeV, MET), condor/make_lists.sh
+"filelist_HiForest_2024ppRef_v2_DATA_HP*" = "triggered"
+"filelist_HiForest_2024ppRef_v2_DATA_ZB*" = "non-triggered"
+filelist_HiForest_2024ppRef_v2_MC = "mc"
 
 [trees]
 hi = "hiEvtAnalyzer/HiTree"
@@ -44,6 +48,17 @@ purpose = "calibration"
 # cone has pT > 15 GeV, tight ID, EMF < 0.9 and sits in the veto map; the
 # maps are derived with AK4 jets. "" = off (per-jet ID + veto only)
 event_veto_cone = "ak4PF"
+
+[met]
+# Type-1 MET for runDijetProfiles' MPF objects, rebuilt from a raw forest MET
+# with this config's JEC (2026 reforest and later; omit the section for
+# forests without MET). cone: jets propagated to the MET (AK4, like CMS
+# Type-1; needs L1FastJet first in its jec.files). raw_branch: "metUncor"
+# (raw PF MET, the base of slimmedMETs' Type-1) or "metRawCHS".
+cone = "ak4PF"
+raw_branch = "metUncor"
+type1_pt_min = 15.0
+type1_emf_max = 0.9
 
 [cones]
 labels = [ "ak2PF", "ak3PF", "ak4PF", "ak5PF", "ak6PF" ]

@@ -249,7 +249,8 @@ void runDijetProfiles(TString input, TString output, TString modeFlag,
         }
 
         const dijet2::Balance b = dijet2::ComputeBalance(
-            pt[t], reco.phi[t], pt[p], reco.phi[p], reco.eta[p], mnX, mnY);
+            pt[t], reco.phi[t], pt[p], reco.phi[p], reco.eta[p], mnX, mnY,
+            loop.HasMET(), loop.MetX(), loop.MetY());
         cones[c].Fill(b, weight, OwnsBin(mode, b.ptavp, cfg.hltJ80Thresh),
                       OwnsBin(mode, b.ptTag, cfg.hltJ80Thresh),
                       OwnsBin(mode, b.ptProbe, cfg.hltJ80Thresh));

@@ -33,6 +33,15 @@ struct EventStruct {
     return branches;
   }
 
+  // raw MET (HiTree, 2026 reforest on): metUncor = PF MET without JEC,
+  // metRawCHS = CHS-candidate MET; Type-1 is rebuilt from it with our JEC
+  Float_t metRaw = 0.0f;
+  Float_t metRawPhi = 0.0f;
+
+  std::vector<std::pair<TString, void *>> MetBranchMap(const TString &raw) {
+    return {{raw, &metRaw}, {raw + "Phi", &metRawPhi}};
+  }
+
   std::vector<std::pair<TString, void *>> RhoBranchMap() {
     return {{"rho", &rho}};
   }

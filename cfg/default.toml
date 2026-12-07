@@ -52,6 +52,16 @@ purpose = "calibration"
 # maps are derived with AK4 jets. "" = off (per-jet ID + veto only)
 event_veto_cone = "ak4PF"
 
+# Optional. Type-1 MET for runDijetProfiles' MPF objects (p2m0*, p2mu*,
+# p2mnu*, h3m0), rebuilt from a raw forest MET with jec.files of `cone`
+# (L1FastJet must come first). Omit for forests without MET branches; the
+# MPF objects are then written empty.
+# [met]
+# cone = "ak4PF"
+# raw_branch = "metUncor"   # "metUncor" (raw PF MET) | "metRawCHS"
+# type1_pt_min = 15.0       # corrected, muon-subtracted jet pT
+# type1_emf_max = 0.9       # jets with CEF + NEF above are skipped
+
 [cones]
 labels = [ "ak2PF", "ak3PF", "ak4PF", "ak5PF", "ak6PF" ]
 

@@ -16,9 +16,14 @@
 // (JME-21-001), so histogram_scripts/DijetHistosJER.C and
 // src/DijetHistosL2Res.C read the output directly (dir = "<cone>/Dijet2").
 //
-// Jets only: DB (p2m2*) and the jets-only FSR term (p2mn*) are filled. The
-// MET-based MPF objects (p2m0*, p2mu*, p2mnu*, h3m0) are booked empty so
-// the JME macros' asserts pass -- no MET in the forests yet.
+// DB (p2m2*) and the jets-only FSR term (p2mn*) are always filled. The
+// MET-based MPF objects (p2m0*, p2mu*, p2mnu*, h3m0) need a Type-1 MET
+// (ForestEventLoop, config [met]); without one they are booked empty so the
+// JME macros' asserts pass. HDM decomposition as in DijetHistosFill:
+//   m0 = Type-1 MET, m2 = -(tag + probe), mn = -(other jets > 15 GeV),
+//   mu = m0 - m2 - mn (unclustered + jets below 15 GeV), MPFnu = mn + mu,
+// each projected on the axis and divided by that axis' pT; m0 and m2 carry
+// the "1 +" of an MPF response.
 
 namespace dijet2 {
 
@@ -61,11 +66,19 @@ struct Balance {
   double m2b = 0, m2bx = 0, mnb = 0, mnbx = 0; // bisector axis (+ 90 deg)
   double m2c = 0, mnc = 0;                     // tag axis
   double m2f = 0, mnf = 0;                     // probe axis
+  // MET terms, only meaningful with a MET (hasMet)
+  bool hasMet = false;
+  double m0b = 0, m0bx = 0, mub = 0, mubx = 0;
+  double m0c = 0, muc = 0;
+  double m0f = 0, muf = 0;
 };
 
-// mnX/mnY: -(sum of every other jet above kJetPtMin)
+// mnX/mnY: -(sum of every other jet above kJetPtMin); metX/metY: Type-1
+// MET, only used when hasMet
 inline Balance ComputeBalance(double ptT, double phiT, double ptP, double phiP,
-                              double etaP, double mnX, double mnY) {
+                              double etaP, double mnX, double mnY,
+                              bool hasMet = false, double metX = 0,
+                              double metY = 0) {
   Balance b;
   const double tx = std::cos(phiT), ty = std::sin(phiT);
   const double px = std::cos(phiP), py = std::sin(phiP);
@@ -96,6 +109,19 @@ inline Balance ComputeBalance(double ptT, double phiT, double ptP, double phiP,
 
   b.m2f = 1 + (m2X * -px + m2Y * -py) / ptP;
   b.mnf = (mnX * -px + mnY * -py) / ptP;
+
+  b.hasMet = hasMet;
+  if (hasMet) {
+    const double muX = metX - m2X - mnX, muY = metY - m2Y - mnY;
+    b.m0b = 1 + (metX * bx + metY * by) / b.ptavp;
+    b.m0bx = 1 + (metX * bxx + metY * bxy) / b.ptavp;
+    b.mub = (muX * bx + muY * by) / b.ptavp;
+    b.mubx = (muX * bxx + muY * bxy) / b.ptavp;
+    b.m0c = 1 + (metX * tx + metY * ty) / ptT;
+    b.muc = (muX * tx + muY * ty) / ptT;
+    b.m0f = 1 + (metX * -px + metY * -py) / ptP;
+    b.muf = (muX * -px + muY * -py) / ptP;
+  }
   return b;
 }
 
@@ -112,8 +138,13 @@ struct DijetProfiles {
   TH2D *h2ptetatc = nullptr, *h2ptetapf = nullptr;
   TProfile2D *p2m2tc = nullptr, *p2mntc = nullptr;
   TProfile2D *p2m2pf = nullptr, *p2mnpf = nullptr;
-  // MET-based, empty
-  std::vector<TObject *> placeholders;
+  // MET-based, empty without a MET
+  TProfile2D *p2m0 = nullptr, *p2m0x = nullptr;
+  TProfile2D *p2mu = nullptr, *p2mux = nullptr;
+  TProfile2D *p2mnu = nullptr, *p2mnux = nullptr;
+  TH3D *h3m0 = nullptr;
+  TProfile2D *p2m0tc = nullptr, *p2mutc = nullptr;
+  TProfile2D *p2m0pf = nullptr, *p2mupf = nullptr;
 
   void Init() {
     TDirectory::TContext detached(nullptr);
@@ -158,17 +189,17 @@ struct DijetProfiles {
     p2m2pf = p2("p2m2pf", "p_{T,probe}", "MPF2");
     p2mnpf = p2("p2mnpf", "p_{T,probe}", "MPFn");
 
-    placeholders = {p2("p2m0", avp, "MPF0"),
-                    p2("p2m0x", avp, "MPF0X (MPFX)", "S"),
-                    p2("p2mu", avp, "MPFu"),
-                    p2("p2mux", avp, "MPFUX", "S"),
-                    p2("p2mnu", avp, "MPFnu"),
-                    p2("p2mnux", avp, "MPFNUX", "S"),
-                    h3("h3m0", "MPF0"),
-                    p2("p2m0tc", "p_{T,tag}", "MPF0"),
-                    p2("p2mutc", "p_{T,tag}", "MPFu"),
-                    p2("p2m0pf", "p_{T,probe}", "MPF0"),
-                    p2("p2mupf", "p_{T,probe}", "MPFu")};
+    p2m0 = p2("p2m0", avp, "MPF0");
+    p2m0x = p2("p2m0x", avp, "MPF0X (MPFX)", "S");
+    p2mu = p2("p2mu", avp, "MPFu");
+    p2mux = p2("p2mux", avp, "MPFUX", "S");
+    p2mnu = p2("p2mnu", avp, "MPFnu");
+    p2mnux = p2("p2mnux", avp, "MPFNUX", "S");
+    h3m0 = h3("h3m0", "MPF0");
+    p2m0tc = p2("p2m0tc", "p_{T,tag}", "MPF0");
+    p2mutc = p2("p2mutc", "p_{T,tag}", "MPFu");
+    p2m0pf = p2("p2m0pf", "p_{T,probe}", "MPF0");
+    p2mupf = p2("p2mupf", "p_{T,probe}", "MPFu");
   }
 
   // useX: whether this dataset owns the bin of that pT variable (trigger
@@ -183,16 +214,33 @@ struct DijetProfiles {
       p2mn->Fill(eta, b.ptavp, b.mnb, w);
       p2mnx->Fill(eta, b.ptavp, b.mnbx, w);
       h3m2->Fill(eta, b.ptavp, b.m2b, w);
+      if (b.hasMet) {
+        p2m0->Fill(eta, b.ptavp, b.m0b, w);
+        p2m0x->Fill(eta, b.ptavp, b.m0bx, w);
+        p2mu->Fill(eta, b.ptavp, b.mub, w);
+        p2mux->Fill(eta, b.ptavp, b.mubx, w);
+        p2mnu->Fill(eta, b.ptavp, b.mnb + b.mub, w);
+        p2mnux->Fill(eta, b.ptavp, b.mnbx + b.mubx, w);
+        h3m0->Fill(eta, b.ptavp, b.m0b, w);
+      }
     }
     if (useTag) {
       h2ptetatc->Fill(eta, b.ptTag, w);
       p2m2tc->Fill(eta, b.ptTag, b.m2c, w);
       p2mntc->Fill(eta, b.ptTag, b.mnc, w);
+      if (b.hasMet) {
+        p2m0tc->Fill(eta, b.ptTag, b.m0c, w);
+        p2mutc->Fill(eta, b.ptTag, b.muc, w);
+      }
     }
     if (useProbe) {
       h2ptetapf->Fill(eta, b.ptProbe, w);
       p2m2pf->Fill(eta, b.ptProbe, b.m2f, w);
       p2mnpf->Fill(eta, b.ptProbe, b.mnf, w);
+      if (b.hasMet) {
+        p2m0pf->Fill(eta, b.ptProbe, b.m0f, w);
+        p2mupf->Fill(eta, b.ptProbe, b.muf, w);
+      }
     }
   }
 
@@ -203,7 +251,9 @@ struct DijetProfiles {
                                              h2ptetapf, p2m2pf, p2mnpf}) {
       o->Write();
     }
-    for (TObject *o : placeholders) {
+    for (TObject *o : std::vector<TObject *>{
+             p2m0, p2m0x, p2mu, p2mux, p2mnu, p2mnux, h3m0, p2m0tc, p2mutc,
+             p2m0pf, p2mupf}) {
       o->Write();
     }
   }

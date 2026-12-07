@@ -13,6 +13,7 @@
 #include "BranchMapping.h"
 #include "AnalysisConfig.h"
 
+#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -45,6 +46,8 @@ TFile *CreateOutputFile(const TString &path) {
 
 struct ForestEventLoop::Impl {
   std::vector<JetCorrector> jecs;
+  // L1FastJet alone for the MET cone (Type-1 subtracts corrected - L1)
+  std::unique_ptr<JetCorrector> metL1;
   std::vector<JetSmearerJME::JetResolution> jerResolution;
   std::vector<JetSmearerJME::JetResolutionScaleFactor> jerScaleFactor;
   JetSmearing::Method jerMethod = JetSmearing::Method::Hybrid;
@@ -115,6 +118,24 @@ ForestEventLoop::ForestEventLoop(const TString &input, RunMode mode,
       }
     }
     m.jecs.emplace_back(chain);
+  }
+
+  // Type-1 MET: the MET cone's chain must start with L1FastJet, which is
+  // what Type-1 keeps (only corrected - L1 is propagated to the MET)
+  if (!cfg.metCone.empty()) {
+    for (size_t c = 0; c < nCones; c++) {
+      if (cfg.coneLabels[c] == cfg.metCone.c_str()) {
+        metCone_ = (int)c;
+      }
+    }
+    const std::string &l1 = cfg.jecFilesPerCone[metCone_].front();
+    if (l1.find("L1FastJet") == std::string::npos) {
+      throw std::runtime_error("ERROR: met.cone '" + cfg.metCone +
+                               "' needs L1FastJet as the first jec.files "
+                               "entry for Type-1 MET, got " + l1);
+    }
+    m.metL1 = std::make_unique<JetCorrector>(std::vector<std::string>{l1});
+    metSmear_.assign(kNRefMax, 1.0f);
   }
 
   // JER SF closure: MC jets get smeared (JetSmearer.h) using previously
@@ -196,7 +217,15 @@ ForestEventLoop::ForestEventLoop(const TString &input, RunMode mode,
 
   // branch mapping
   const bool isMC = IsMC();
-  SetBranches(m.evtTree, event_.BranchMap(isMC));
+  {
+    auto evtBranches = event_.BranchMap(isMC);
+    if (HasMET()) {
+      for (const auto &b : event_.MetBranchMap(cfg.metRawBranch.c_str())) {
+        evtBranches.push_back(b);
+      }
+    }
+    SetBranches(m.evtTree, evtBranches);
+  }
   SetBranches(m.ggTree, event_.RhoBranchMap());
   for (size_t c = 0; c < nCones; c++) {
     SetBranches(m.jetTrees[c], jets_[c].BranchMap(isMC));
@@ -221,6 +250,24 @@ ForestEventLoop::ForestEventLoop(const TString &input, RunMode mode,
        {(TH1 *)m.hvz_all, (TH1 *)m.hvz, (TH1 *)m.hfilt, (TH1 *)m.h_j80}) {
     if (h) {
       h->SetDirectory(nullptr);
+    }
+  }
+
+  // the jet arrays are fixed size: refuse input with more jets than fit,
+  // rather than overflowing them in GetEntry
+  for (size_t c = 0; c < nCones; c++) {
+    std::vector<const char *> counts = {"nref"};
+    if (isMC) {
+      counts.push_back("ngen");
+    }
+    for (const char *n : counts) {
+      const double nMax = m.jetTrees[c]->GetMaximum(n);
+      if (nMax > kNRefMax) {
+        throw std::runtime_error(
+            Form("ERROR: %s max %s = %.0f exceeds kNRefMax = %d in %s",
+                 cfg.jetTreePaths[c].Data(), n, nMax, kNRefMax,
+                 input.Data()));
+      }
     }
   }
 
@@ -309,10 +356,17 @@ bool ForestEventLoop::SelectEntry(Long64_t i) {
             corrPt_[c][j], jets_[c].reco.eta[j], event_.rho, jets_[c].ref.pt[j],
             (std::int64_t)event_.event, m.jerResolution[c], m.jerScaleFactor[c],
             Variation::NOMINAL, "", 3.0, m.jerMethod);
+        if ((int)c == metCone_) {
+          metSmear_[j] = (float)sm.smearFactor;
+        }
         corrPt_[c][j] =
             (float)JetSmearing::SmearedPt(corrPt_[c][j], sm.smearFactor);
       }
     }
+  }
+
+  if (HasMET()) {
+    ComputeType1MET();
   }
 
   // sorted structure of jet indices per cone
@@ -335,6 +389,47 @@ bool ForestEventLoop::SelectEntry(Long64_t i) {
   }
 
   return true;
+}
+
+void ForestEventLoop::ComputeType1MET() {
+  const AnalysisConfig &cfg = Config();
+  Impl &m = *impl_;
+  const auto &r = jets_[metCone_].reco;
+  JetCorrector &full = m.jecs[metCone_];
+  JetCorrector &l1 = *m.metL1;
+
+  metX_ = event_.metRaw * std::cos(event_.metRawPhi);
+  metY_ = event_.metRaw * std::sin(event_.metRawPhi);
+  for (int j = 0; j < r.nref; j++) {
+    if (r.pf.CEF[j] + r.pf.NEF[j] > cfg.metType1EmfMax) {
+      continue;
+    }
+    // muons are left out of the jet (CMSSW skipMuons), here through the
+    // muon energy fraction: no muon four-vectors in the forest
+    const double rawNoMu = r.rawpt[j] * (1.0 - r.pf.MUF[j]);
+    if (rawNoMu <= 0) {
+      continue;
+    }
+    for (JetCorrector *jc : {&full, &l1}) {
+      jc->SetJetPT(rawNoMu);
+      jc->SetJetEta(r.eta[j]);
+      jc->SetJetPhi(r.phi[j]);
+      jc->SetJetArea(r.area[j]);
+      jc->SetRho(event_.rho);
+    }
+    const double corr = full.GetCorrectedPT() * metSmear_[j];
+    if (corr <= cfg.metType1PtMin) {
+      continue;
+    }
+    // a level without an entry for this jet returns -1: leave it raw
+    const double l1pt = l1.GetCorrectedPT();
+    if (l1pt <= 0) {
+      continue;
+    }
+    const double dpt = corr - l1pt;
+    metX_ -= dpt * std::cos(r.phi[j]);
+    metY_ -= dpt * std::sin(r.phi[j]);
+  }
 }
 
 bool ForestEventLoop::GoodJet(size_t c, int j) const {
